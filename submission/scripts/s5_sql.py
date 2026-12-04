@@ -5,6 +5,7 @@ source) so a reviewer can see two independent computations agree.
 plan.sql_queries: [{"name": "mean_by_class", "sql": "SELECT ...", "db": "<optional rel path>"}]
 Only SELECT / WITH / PRAGMA / EXPLAIN statements are run; DBs are opened
 read-only (mode=ro), so the source data cannot be modified."""
+import math
 import os
 import re
 import sqlite3
@@ -19,6 +20,60 @@ READONLY = re.compile(r"^\s*(select|with|pragma|explain)\b", re.I)
 TIMEOUT_S = 20
 
 
+class _Var:
+    """Sample variance aggregate (n-1), for VARIANCE()/STDEV() in SQL."""
+    def __init__(self):
+        self.n, self.s, self.ss = 0, 0.0, 0.0
+
+    def step(self, v):
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return
+        if v != v:
+            return
+        self.n += 1
+        self.s += v
+        self.ss += v * v
+
+    def finalize(self):
+        if self.n < 2:
+            return None
+        return max(self.ss - self.s * self.s / self.n, 0.0) / (self.n - 1)
+
+
+class _Std(_Var):
+    def finalize(self):
+        v = _Var.finalize(self)
+        return None if v is None else math.sqrt(v)
+
+
+def _num(f):
+    def g(*a):
+        try:
+            return f(*[float(x) for x in a])
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return g
+
+
+# registered on every connection so task SQL with these names works on any SQLite build
+SQL_FUNCTIONS = "SQRT, POWER, LN, LOG10, EXP, ABS_F; aggregates VARIANCE, STDEV, STDDEV (sample, n-1)"
+
+
+def _register(con):
+    con.create_function("sqrt", 1, _num(lambda x: math.sqrt(x) if x >= 0 else None))
+    con.create_function("power", 2, _num(lambda x, y: x ** y))
+    con.create_function("ln", 1, _num(lambda x: math.log(x) if x > 0 else None))
+    con.create_function("log10", 1, _num(lambda x: math.log10(x) if x > 0 else None))
+    con.create_function("exp", 1, _num(math.exp))
+    con.create_function("abs_f", 1, _num(abs))
+    for nm in ("variance", "var_samp"):
+        con.create_aggregate(nm, 1, _Var)
+    for nm in ("stdev", "stddev", "stddev_samp", "std"):
+        con.create_aggregate(nm, 1, _Std)
+
+
 def connect_ro(path):
     if not os.path.exists(path):
         raise SkillError("E_DB_CONNECT", "Database file not found: %s" % path)
@@ -27,6 +82,7 @@ def connect_ro(path):
     try:
         con = sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=5)
         con.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+        _register(con)
         return con
     except sqlite3.DatabaseError as e:
         raise SkillError("E_DB_CONNECT", "Cannot open %s as SQLite: %s" % (path, e))
@@ -58,7 +114,7 @@ def run(ctx, log, plan):
     intake = load_json(ctx.w("intake.json"), {})
     man = load_json(ctx.w("import_manifest.json"), {})
     dbs = [m for m in intake.get("materials", []) if m["kind"] == "database"]
-    out = {"databases": [], "queries": [], "cross_checks": []}
+    out = {"databases": [], "queries": [], "cross_checks": [], "functions_registered": SQL_FUNCTIONS}
     queries = plan.get("sql_queries") or []
     if not dbs:
         if queries:

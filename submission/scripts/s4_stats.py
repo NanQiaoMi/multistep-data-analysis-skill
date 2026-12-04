@@ -19,7 +19,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from common import SkillError, dump_json, load_json, resolve_col
+from common import SkillError, dump_json, load_json, resolve_col, resolve_many
 
 try:
     from scipy import stats
@@ -295,11 +295,14 @@ def run(ctx, log, plan):
     ncols = [c for c in summ["numeric_cols"] if c in df.columns and c != id_col]
     sel = plan.get("analysis_cols")
     if sel:
-        ncols = [resolve_col(c, ncols, fmap) for c in sel if resolve_col(c, ncols, fmap)]
+        ncols, bad = resolve_many(sel, ncols, fmap)
+        if bad:
+            log.warn("stats", "E_MISSING_COLUMN", "analysis_cols not found among numeric columns: %s" % bad,
+                     available=list(summ["numeric_cols"]))
     g = resolve_col(plan.get("group_col"), cols, fmap) if plan.get("group_col") else None
     tgt = resolve_col(plan.get("target_col"), cols, fmap) if plan.get("target_col") else None
     if plan.get("target_col") and not tgt:
-        log.warn("stats", "E_MISSING_COLUMN", "target_col %s not found" % plan["target_col"])
+        log.warn("stats", "E_MISSING_COLUMN", "target_col %s not found; available: %s" % (plan["target_col"], cols))
     out = {"alpha": alpha, "n_rows_analysed": int(len(df)), "group_col": g, "target_col": tgt,
            "numeric_cols": ncols, "decisions": [], "uncertainty": [], "needs_human_review": [], "key_numbers": {}}
     K = out["key_numbers"]
@@ -396,7 +399,13 @@ def run(ctx, log, plan):
     # regression
     reg = None
     if tgt and tgt in ncols and (plan.get("regression", True) is not False):
-        preds = [resolve_col(c, ncols, fmap) for c in plan.get("predictors") or []] or [c for c in ncols if c != tgt]
+        if plan.get("predictors"):
+            preds, bad = resolve_many(plan["predictors"], ncols, fmap)
+            if bad:
+                log.warn("stats", "E_MISSING_COLUMN", "predictors not found among numeric columns (regression "
+                         "run without them): %s" % bad, available=ncols)
+        else:
+            preds = [c for c in ncols if c != tgt]
         preds = [p for p in preds if p and p != tgt]
         if preds:
             try:

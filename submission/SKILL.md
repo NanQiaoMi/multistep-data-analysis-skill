@@ -34,7 +34,13 @@ Defaults: input `/input`, work `/app/work`, output `/app/output` (override with
    (names for a header-less file, in file order), `dedup.mode=flag|drop_exact`,
    `outlier.action=flag|drop`, `impute.strategy=none|drop_rows|median|mean`, `ranges`,
    `nonnegative_cols`, `missing_tokens`, `alpha`, `sql_queries`.
-   Column names may be given raw or as the snake_case name; they are matched case-insensitively.
+   **Column names** after import are snake_case with units removed
+   (`Cement (component 1)(kg in a m^3 mixture)` → `cement`). `run`/`status` print them as
+   `columns`; after the first `run`, `set` checks names and lists `unresolved_columns` with
+   suggestions – unresolved names are otherwise ignored, so fix them before going on.
+   **SQL** runs on the shipped SQLite with extra functions registered: `SQRT`, `POWER`, `LN`,
+   `LOG10`, `EXP` and the aggregates `STDEV`/`STDDEV`/`VARIANCE` (sample, n−1). Use the
+   database's own column names (`PRAGMA table_info(<table>)`), which may differ from the CSV.
 4. **Run everything**: `python3 $S/scripts/run_pipeline.py run`
    (≈5–30 s). The JSON shows stage status, failed QC checks, unfilled contract fields and
    the headline.
@@ -85,6 +91,15 @@ source) · `raw_snapshot/` (inputs + sha256) · `code/` (scripts, plan, `reprodu
 `evidence_index.json`. Schema: `references/output_schema.md`.
 
 ## Rules
+
+- Everything needed is in the commands' JSON output and `references/`; do not read the
+  scripts' source. When QC fails, `qc_detail` names the cause and the fix (e.g.
+  `orphan_numbers` = numbers in your note text that are not in any output; quote numbers
+  from report.md, results.json or `tables/*.csv` with the same rounding).
+- Re-running a stage (`from <stage>`) replaces that stage's earlier issues – never delete
+  `/app/work` or `/app/output` to "clean up"; `run` already starts fresh.
+- Stay within budget: typical cases need 6–12 tool calls. Don't re-derive numbers the
+  pipeline already wrote, and don't loop on cosmetics – finalize.
 
 - Do not edit result.json, report.md or tables by hand; change the plan or use `note`.
 - Never fabricate data, numbers, software state or query results. Missing → say so.

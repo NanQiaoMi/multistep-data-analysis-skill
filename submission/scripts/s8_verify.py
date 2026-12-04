@@ -53,6 +53,20 @@ def known_values(ctx):
     for f in ("results.json", "profile.json", "clean_summary.json", "sql_results.json", "field_map.json",
               "dictionaries.json"):
         _num_strings(load_json(ctx.w(f), {}) or {}, acc)
+    # computed summary tables (descriptives, correlations, coefficients, tests, SQL results);
+    # row-level tables are excluded so arbitrary numbers cannot slip through
+    skip = ("clean.csv", "row_flags.csv", "regression_residuals.csv", "coercion_failures.csv")
+    tdir = ctx.w("tables")
+    for fn in sorted(os.listdir(tdir)) if os.path.isdir(tdir) else []:
+        if not fn.endswith(".csv") or fn in skip or fn.startswith(("raw__", "variant_diff__")):
+            continue
+        try:
+            t = pd.read_csv(os.path.join(tdir, fn))
+        except Exception:  # unreadable table: its numbers are simply not whitelisted
+            continue
+        if len(t) <= 2000:
+            for v in t.select_dtypes("number").values.ravel().tolist():
+                _num_strings(v, acc)
     return acc
 
 

@@ -22,7 +22,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from common import Ctx, Logger, SkillError, dump_json, load_json, now  # noqa: E402
+from common import Ctx, Logger, SkillError, dump_json, load_json, now, read_jsonl, resolve_many  # noqa: E402
 import result_writer  # noqa: E402
 
 STAGES = ["intake", "import", "profile", "clean", "stats", "sql", "plots", "report"]
@@ -51,6 +51,7 @@ def load_state(ctx):
 
 def run_stage(ctx, log, name, plan, state):
     st = state["stages"]
+    log.prune_issues(name)
     for d in DEPS.get(name, []):
         if st.get(d, {}).get("status") != "ok":
             st[name] = {"status": "skipped", "reason": "upstream stage '%s' not ok" % d, "at": now()}
@@ -153,6 +154,7 @@ def finalize(ctx, log, plan, state):
     result_writer.write_result(ctx, "partial", state)
     # verify against published outputs, then write the final status
     try:
+        log.prune_issues("verify")
         stage_module("verify").run(ctx, log, plan)
         state["stages"]["verify"] = {"status": "ok", "at": now()}
     except Exception as e:
@@ -166,6 +168,60 @@ def finalize(ctx, log, plan, state):
     return status, qc, res
 
 
+def _qc_hint(ctx, c):
+    d = c.get("detail") or {}
+    if c["id"] == "report_numbers_traceable" and isinstance(d, dict):
+        return {"orphan_numbers": [o.get("token") for o in d.get("orphans", [])][:20],
+                "fix": "quote only numbers from report.md, results.json or output tables/*.csv (same rounding) in note text, "
+                       "then finalize"}
+    if c["id"] == "no_run_errors" and isinstance(d, dict):
+        codes = set(d.get("codes") or [])
+        iss = [i for i in read_jsonl(ctx.w("logs", "issues.jsonl")) if i.get("code") in codes]
+        return {"codes": d.get("codes"), "messages": [str(i.get("message"))[:200] for i in iss][:8],
+                "fix": "fix the cause and re-run the stage (`from <stage>`); old issues of a re-run stage are replaced"}
+    return str(d)[:400]
+
+
+def _columns(ctx):
+    fm = load_json(ctx.w("field_map.json"), []) or []
+    plan = load_plan(ctx)
+    prim = plan.get("primary_table")
+    tabs = {}
+    for f in fm:
+        tabs.setdefault(f.get("table"), []).append(f.get("clean_name"))
+    if not tabs:
+        return None
+    t = prim if prim in tabs else max(tabs, key=lambda k: len(tabs[k]))
+    return {"table": t, "names": tabs[t]}
+
+
+COLUMN_KEYS = ("group_col", "target_col", "id_col", "predictors", "analysis_cols", "numeric_cols",
+               "nonnegative_cols", "ranges", "dedup.keys")
+
+
+def _check_set_columns(ctx, plan, keys):
+    """After import, check that column names given with `set` exist (else they would be ignored)."""
+    cols = _columns(ctx)
+    if not cols:
+        return {"columns_check": "columns are known after import: check `columns` in the `run` output"}
+    names = []
+    for k in keys:
+        if k not in COLUMN_KEYS:
+            continue
+        v = plan
+        for p in k.split("."):
+            v = v.get(p) if isinstance(v, dict) else None
+        names += list(v.keys()) if isinstance(v, dict) else (v if isinstance(v, list) else [v])
+    fm = load_json(ctx.w("field_map.json"), []) or []
+    _, bad = resolve_many([n for n in names if n], cols["names"], fm)
+    res = {"columns": cols}
+    if bad:
+        res["ok"] = False
+        res["unresolved_columns"] = bad
+        res["fix"] = "use names from `columns` (snake_case, units removed); unresolved names are ignored"
+    return res
+
+
 def summary(ctx, state, qc=None, res=None):
     res = res or load_json(ctx.o("result.json"), {}) or {}
     qc = qc or load_json(ctx.w("qc_report.json"), {}) or {}
@@ -175,6 +231,8 @@ def summary(ctx, state, qc=None, res=None):
     pipe = res.get("_pipeline", {})
     return {"status": pipe.get("status"), "stages": st, "errors": errs,
             "qc_failed": [c["id"] for c in qc.get("checks", []) if not c["passed"]],
+            "qc_detail": {c["id"]: _qc_hint(ctx, c) for c in qc.get("checks", []) if not c["passed"]},
+            "columns": _columns(ctx),
             "unfilled_contract_fields": pipe.get("_unfilled_fields"),
             "plan_roles": {k: plan.get(k) for k in ("primary_table", "group_col", "target_col", "id_col")},
             "headline": (load_json(ctx.w("results.json"), {}) or {}).get("headline"),
@@ -236,8 +294,10 @@ def main(argv=None):
         plan["_user_set"] = sorted(user)
         save_plan(ctx, plan)
         log.ledger("plan", "U0", "Plan edited by agent", edits=a.args)
-        print(json.dumps({"ok": True, "plan_roles": {k: plan.get(k) for k in ("primary_table", "group_col", "target_col", "id_col")},
-                          "edited": a.args}, ensure_ascii=False))
+        out = {"ok": True, "plan_roles": {k: plan.get(k) for k in ("primary_table", "group_col", "target_col", "id_col")},
+               "edited": a.args}
+        out.update(_check_set_columns(ctx, plan, [kv.split("=", 1)[0] for kv in a.args]))
+        print(json.dumps(out, ensure_ascii=False))
         return 0
 
     if a.command == "note":

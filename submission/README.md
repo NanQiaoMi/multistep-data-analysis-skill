@@ -1,4 +1,4 @@
-# multistep-data-analysis（Skill v1.0.0）
+# multistep-data-analysis（Skill v1.0.1）
 
 面向科研表格数据的**可复现多步骤分析** Skill：从原始文件（CSV / TSV / UCI `.data` / Excel / JSON / SQLite）出发，依次完成导入、字段核对、清洗、统计检验、SQL 查询、作图、报告与自检，输出带证据链的 `result.json`。
 
