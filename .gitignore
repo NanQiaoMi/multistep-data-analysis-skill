@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.pyc
+eval/data/
+eval/runs/
+.DS_Store
+eval/cases/
