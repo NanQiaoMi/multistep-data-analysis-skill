@@ -1,0 +1,6 @@
+name,description,allowed,unit,min,max
+plant_id,plant identifier,,,,
+treatment,fertiliser treatment,control|low_N|high_N,,,
+height_cm,plant height,,cm,0.0,100.0
+leaf_count,number of leaves,,,0.0,
+soil_ph,soil pH,,,3.0,10.0

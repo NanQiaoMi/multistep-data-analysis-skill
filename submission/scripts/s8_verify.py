@@ -21,8 +21,43 @@ def _close(a, b, rel=1e-6):
     return abs(a - b) <= rel * max(1.0, abs(a), abs(b))
 
 
-def orphan_numbers(md, used):
-    allowed = set(used)
+def _num_strings(obj, acc):
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _num_strings(v, acc)
+    elif isinstance(obj, list):
+        for v in obj:
+            _num_strings(v, acc)
+    elif isinstance(obj, str) and re.match(r"^-?\d+(\.\d+)?$", obj.strip()):
+        acc.add(obj.strip())
+        _num_strings(float(obj), acc)
+    elif isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        acc.add(str(obj))
+        for f in ("%.0f", "%.1f", "%.2f", "%.3f", "%.4f", "%.2g", "%.3g", "%.4g", "%.2e", "%.1e"):
+            try:
+                acc.add(f % obj)
+            except (TypeError, ValueError):
+                pass
+
+
+def known_values(ctx):
+    """Numbers a careful writer may legitimately quote: raw cell values of the
+    primary table, row ids, and any number stored in the result files."""
+    acc = set()
+    man = load_json(ctx.w("import_manifest.json"), {}) or {}
+    p = ctx.w("tables", "raw__%s.csv" % man.get("primary_table"))
+    if os.path.exists(p):
+        raw = pd.read_csv(p, dtype=str, keep_default_na=False)
+        acc |= set(raw.values.ravel().tolist())
+        acc |= {str(i) for i in range(len(raw) + 2)}
+    for f in ("results.json", "profile.json", "clean_summary.json", "sql_results.json", "field_map.json",
+              "dictionaries.json"):
+        _num_strings(load_json(ctx.w(f), {}) or {}, acc)
+    return acc
+
+
+def orphan_numbers(md, used, extra=()):
+    allowed = set(used) | set(extra)
     orphans, in_code = [], False
     for ln in md.splitlines():
         if ln.startswith("```"):
@@ -84,7 +119,7 @@ def run(ctx, log, plan):
     if os.path.exists(ctx.w("report.md")):
         md = open(ctx.w("report.md"), encoding="utf-8").read()
         used = load_json(ctx.w("numbers_used.json"), {}) or {}
-        orph = orphan_numbers(md, used)
+        orph = orphan_numbers(md, used, known_values(ctx))
         add("report_numbers_traceable", not orph, False, {"n_registered": len(used), "orphans": orph[:50],
                                                           "note": "orphans are numbers in report text not produced via the registry "
                                                                   "(e.g. typed by the agent); verify or remove them"})

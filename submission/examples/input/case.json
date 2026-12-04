@@ -1,0 +1,15 @@
+{
+  "case_id": "example_plant_growth",
+  "output_contract": {
+    "case_id": "",
+    "status": "",
+    "main_result": "",
+    "cleaned_table": "",
+    "statistical_results": "",
+    "figures": "",
+    "quality_checks": "",
+    "anomalies": "",
+    "uncertainty": "",
+    "sources": ""
+  }
+}
