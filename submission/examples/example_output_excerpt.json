@@ -1,0 +1,52 @@
+{
+  "case_id": "example_plant_growth",
+  "status": "complete",
+  "main_result": {
+    "headline": "株高在三种施肥处理间差异显著（Kruskal-Wallis，Holm 校正后 p=6.43e-04），土壤 pH 无显著差异。",
+    "rows_raw": 37,
+    "rows_clean": 37
+  },
+  "quality_checks": {
+    "passed": true,
+    "checks": [
+      {
+        "id": "contract_fields_present",
+        "passed": true
+      },
+      {
+        "id": "referenced_files_exist",
+        "passed": true
+      },
+      {
+        "id": "row_accounting",
+        "passed": true
+      },
+      {
+        "id": "report_numbers_traceable",
+        "passed": true
+      },
+      {
+        "id": "independent_recompute",
+        "passed": true
+      },
+      {
+        "id": "figures_have_data",
+        "passed": true
+      },
+      {
+        "id": "no_run_errors",
+        "passed": true
+      },
+      {
+        "id": "all_stages_ok",
+        "passed": true
+      }
+    ]
+  },
+  "uncertainty": [
+    "1 conclusion(s) change when without duplicate rows are excluded; see robustness.",
+    "Inference assumes independent observations (rows); this was not verifiable from the data and should be confirmed from the study design.",
+    "p-values describe this sample; group differences are associations, not causal effects."
+  ],
+  "_note": "示例输出（合成数据），仅用于说明结构，不是正式案例结果。字段内容已截断。"
+}
