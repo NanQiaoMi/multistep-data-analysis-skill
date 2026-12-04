@@ -12,7 +12,7 @@ import sys
 import time
 import traceback
 
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.0.1"
 
 # --------------------------------------------------------------------------
 # Error taxonomy. Every failure the pipeline knows how to recognise maps to a
@@ -182,6 +182,29 @@ class Logger:
         self.info("WARN %s %s: %s" % (stage, code, message))
         return rec
 
+    def prune_issues(self, stage):
+        """Drop earlier issues of `stage` before it re-runs, so a fixed problem does not
+        keep failing QC. The full history stays in logs/run.log."""
+        path = self.ctx.w("logs", "issues.jsonl")
+        if not os.path.exists(path):
+            return 0
+        keep, dropped = [], 0
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("stage") == stage:
+                    dropped += 1
+                else:
+                    keep.append(line if line.endswith("\n") else line + "\n")
+        if dropped:
+            with open(path, "w", encoding="utf-8") as f:
+                f.writelines(keep)
+            self.info("%s: %d earlier issue(s) of this stage superseded by the re-run" % (stage, dropped))
+        return dropped
+
     def error(self, stage, err):
         if isinstance(err, SkillError):
             rec = err.to_dict()
@@ -264,6 +287,25 @@ def resolve_col(name, columns, field_map=None):
             if str(fm.get("raw_name")).strip().lower() == str(name).strip().lower():
                 if fm.get("clean_name") in columns:
                     return fm["clean_name"]
+    # a name that still carries a unit/description suffix, e.g. cement_component_1 -> cement
+    pref = [c for c in columns if len(str(c)) >= 3 and s.startswith(str(c) + "_")]
+    if pref:
+        return max(pref, key=lambda c: len(str(c)))
     import difflib
     m = difflib.get_close_matches(s, list(columns), n=1, cutoff=0.85)
     return m[0] if m else None
+
+
+def resolve_many(names, columns, field_map=None):
+    """Resolve a list of names; returns (resolved, unresolved-with-suggestions)."""
+    import difflib
+    ok, bad = [], []
+    for n in names or []:
+        r = resolve_col(n, columns, field_map)
+        if r:
+            if r not in ok:
+                ok.append(r)
+        else:
+            bad.append({"name": n, "did_you_mean": difflib.get_close_matches(
+                snake(split_name_unit(str(n))[0]), list(columns), n=3, cutoff=0.5)})
+    return ok, bad
