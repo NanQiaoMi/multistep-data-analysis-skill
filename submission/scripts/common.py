@@ -57,19 +57,36 @@ class Ctx:
     be overridden with CLI flags or env vars for local testing."""
 
     def __init__(self, input_dir=None, work_dir=None, output_dir=None):
-        self.input_dir = os.path.abspath(input_dir or os.environ.get("MDA_INPUT", "/input"))
         self.work_dir = os.path.abspath(work_dir or os.environ.get("MDA_WORK", "/app/work"))
-        self.output_dir = os.path.abspath(output_dir or os.environ.get("MDA_OUTPUT", "/app/output"))
+        # Directories given at an earlier call are remembered in <work>/dirs.json so
+        # later calls (set / note / from ...) only need --work-dir, or nothing.
+        saved = {}
+        try:
+            with open(os.path.join(self.work_dir, "dirs.json"), encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.input_dir = os.path.abspath(input_dir or os.environ.get("MDA_INPUT")
+                                         or saved.get("input_dir") or "/input")
+        self.output_dir = os.path.abspath(output_dir or os.environ.get("MDA_OUTPUT")
+                                          or saved.get("output_dir") or "/app/output")
         self.scripts_dir = os.path.dirname(os.path.abspath(__file__))
         self.skill_dir = os.path.dirname(self.scripts_dir)
         for d in (self.work_dir, self.output_dir, self.w("logs"), self.w("tables"),
                   self.w("figures")):
             try:
                 os.makedirs(d, exist_ok=True)
-            except PermissionError as e:
+            except OSError as e:
                 raise SkillError("E_PERMISSION", "Cannot create directory %s" % d,
                                  hint="Pass --work-dir/--output-dir to a writable location",
                                  detail=str(e))
+        cur = {"input_dir": self.input_dir, "output_dir": self.output_dir}
+        if saved != cur:
+            try:
+                with open(self.w("dirs.json"), "w", encoding="utf-8") as f:
+                    json.dump(cur, f)
+            except OSError:
+                pass
 
     def w(self, *p):
         return os.path.join(self.work_dir, *p)
